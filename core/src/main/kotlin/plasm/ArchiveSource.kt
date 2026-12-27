@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 
 /**
  * Built-in source: Internet Archive audio. A result is an archive item (often an album);
- * playing it plays the item's first MP3.
+ * playing it plays the item's first audio file.
  */
 class ArchiveSource : Source {
     override val id = "archive"
@@ -18,7 +18,7 @@ class ArchiveSource : Source {
     override suspend fun search(query: String): List<Track> {
         val words = query.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().lowercase()
         if (words.isEmpty()) return emptyList()
-        val q = URLEncoder.encode("($words) AND mediatype:audio AND format:MP3 AND -access-restricted-item:true", "UTF-8")
+        val q = URLEncoder.encode("($words) AND mediatype:audio AND -access-restricted-item:true", "UTF-8")
         val json = get(
             "https://archive.org/advancedsearch.php?q=$q&fl[]=identifier&fl[]=title&fl[]=creator" +
                 "&sort[]=downloads+desc&rows=20&output=json"
@@ -34,11 +34,15 @@ class ArchiveSource : Source {
         val files = get("https://archive.org/metadata/$path")["files"]?.jsonArray.orEmpty()
         val first = files.map { it.jsonObject }
             .mapNotNull { it.text("name") }
-            .filter { it.endsWith(".mp3", ignoreCase = true) }
-            .minOrNull() ?: return emptyList()
+            .filter { it.substringAfterLast('.').lowercase() in FORMATS }
+            // Preferred format first, then by name (track order).
+            .minWithOrNull(compareBy<String> { FORMATS.indexOf(it.substringAfterLast('.').lowercase()) }.thenBy { it })
+            ?: return emptyList()
         val file = first.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-        return listOf(Stream("https://archive.org/download/$path/$file", 1, "MP3"))
+        return listOf(Stream("https://archive.org/download/$path/$file", 1, first.substringAfterLast('.').uppercase()))
     }
+
+    private val FORMATS = listOf("mp3", "ogg", "opus", "m4a", "flac", "wav")
 
     /** Some fields are a string in one item and a list in another. */
     private fun JsonObject.text(key: String): String? = when (val v = this[key]) {

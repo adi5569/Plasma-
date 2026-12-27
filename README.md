@@ -11,3 +11,7 @@ Player de muzică pe bază de extensii. `core/` e logica, `app/` e aplicația An
 
 La fiecare push, GitHub Actions construiește APK-ul (tab-ul Actions, artefactul `plasm-debug-apk`).
 Sau deschide proiectul în Android Studio.
+
+## Licențe
+
+APK-ul include decodorul FFmpeg de la Jellyfin (GPL-3.0), deci distribuirea lui trebuie să respecte GPL-3.0.
