@@ -2,6 +2,7 @@ package plasm.app
 
 import android.app.Application
 import android.content.ComponentName
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,11 +24,11 @@ import plasm.*
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("plasm", 0)
-    private val sources = mutableListOf<Source>(MediaStoreSource(app))
-    private var aggregator = Aggregator(sources.toList())
+    private val sources = mutableListOf(MediaStoreSource(app), ArchiveSource())
+    private var aggregator = Aggregator(sources.toList(), TIMEOUT_MS)
 
     var songs by mutableStateOf(emptyList<Song>()); private set
-    var sourceNames by mutableStateOf(mapOf("local" to "Pe telefon")); private set
+    var sourceNames by mutableStateOf(mapOf("local" to "Pe telefon", "archive" to "Internet Archive")); private set
     var message by mutableStateOf<String?>(null); private set
     var searching by mutableStateOf(false); private set
     var current by mutableStateOf<Song?>(null); private set
@@ -38,6 +39,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val failedUrls = mutableSetOf<String>()
     private var currentUrl: String? = null
+    private var lastError: String? = null
     private var searchJob: Job? = null
     private var playJob: Job? = null
     private var controller: MediaController? = null
@@ -48,6 +50,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         override fun onPlayerError(error: PlaybackException) {
             // Automatic fallback: skip the broken link and try the next one.
             currentUrl?.let(failedUrls::add)
+            lastError = error.errorCodeName
             current?.let { start(it, currentSource) }
         }
     }
@@ -80,7 +83,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val addon = HttpAddonSource.install(url.trim())
             sources.removeAll { it.id == addon.id }
             sources.add(addon)
-            aggregator = Aggregator(sources.toList())
+            aggregator = Aggregator(sources.toList(), TIMEOUT_MS)
             sourceNames = sources.associate { it.id to it.name }
             val saved = prefs.getStringSet("addons", emptySet()).orEmpty()
             prefs.edit().putStringSet("addons", saved + url.trim()).apply()
@@ -109,6 +112,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun play(song: Song, preferred: String? = null) {
         failedUrls.clear()
+        lastError = null
+        message = null
         start(song, preferred)
     }
 
@@ -120,13 +125,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val player = controller
             if (playable == null || player == null) {
                 player?.stop()
-                message = if (player == null) "Playerul încă pornește, încearcă din nou" else "Nicio sursă nu poate reda piesa"
+                message = if (player == null) "Playerul încă pornește, încearcă din nou" else "Nicio sursă nu poate reda piesa" + lastError?.let { " ($it)" }.orEmpty()
                 return@launch
             }
             currentSource = playable.track.sourceId
             currentUrl = playable.stream.url
             val metadata = MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).build()
-            player.setMediaItem(MediaItem.Builder().setUri(playable.stream.url).setMediaMetadata(metadata).build())
+            val uri = Uri.parse(playable.stream.url)
+            // The URI also goes in requestMetadata, which always survives the trip to the service.
+            val request = MediaItem.RequestMetadata.Builder().setMediaUri(uri).build()
+            player.setMediaItem(
+                MediaItem.Builder().setUri(uri).setRequestMetadata(request).setMediaMetadata(metadata).build()
+            )
             player.prepare()
             player.play()
         }
@@ -143,3 +153,5 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         MediaController.releaseFuture(controllerFuture)
     }
 }
+
+private const val TIMEOUT_MS = 10_000L
